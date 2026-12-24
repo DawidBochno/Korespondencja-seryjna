@@ -241,10 +241,21 @@ def gui():
     import tkinter as tk
     from tkinter import filedialog, ttk, scrolledtext
 
+    try:  # ostry tekst na ekranach ze skalowaniem 125/150%
+        import ctypes
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except (AttributeError, OSError):
+        pass
     root = tk.Tk()
     root.title("Korespondencja seryjna (DOCX + XLSX)")
-    root.geometry("800x540")
-    pad = dict(padx=6, pady=3)
+    skala = root.winfo_fpixels("1i") / 96
+    px = lambda n: int(n * skala)
+    ekran = lambda w, h: (min(px(w), root.winfo_screenwidth() - 40),
+                          min(px(h), root.winfo_screenheight() - 80))
+    root.geometry("%dx%d" % ekran(800, 580))
+    root.minsize(*ekran(640, 440))
+    m, gap = px(12), px(4)  # margines okna, odstep
+
     ex = os.path.join(APP_DIR, "przyklad")
 
     v_tpl = tk.StringVar(value=os.path.join(ex, "szablon.docx"))
@@ -253,35 +264,60 @@ def gui():
     v_pat = tk.StringVar(value="{nr}_{nazwisko}_{imie}")
     v_pdf = tk.BooleanVar(value=False)
 
+    # --- wejscie: etykieta | pole (rozciaga sie) | przyciski
     f = ttk.Frame(root)
-    f.pack(fill="x", **pad)
-    rows = [("Szablon DOCX:", v_tpl, [("Word", "*.docx")]),
-            ("Dane XLSX:", v_xls, [("Excel", "*.xlsx")]),
-            ("Folder wyjsciowy:", v_out, None)]
-    for i, (lab, var, types) in enumerate(rows):
-        ttk.Label(f, text=lab).grid(row=i, column=0, sticky="w", **pad)
-        ttk.Entry(f, textvariable=var, width=64).grid(row=i, column=1, **pad)
-        cmd = (lambda v=var, t=types: v.set(filedialog.askopenfilename(filetypes=t) or v.get())) if types \
-            else (lambda v=var: v.set(filedialog.askdirectory() or v.get()))
-        ttk.Button(f, text="Wybierz...", command=cmd).grid(row=i, column=2, **pad)
-    ttk.Label(f, text="Nazwa pliku:").grid(row=3, column=0, sticky="w", **pad)
-    ttk.Entry(f, textvariable=v_pat, width=64).grid(row=3, column=1, **pad)
-    ttk.Label(f, text="pola z arkusza w {klamrach}; {nr} = numer wiersza",
-              foreground="#666").grid(row=4, column=1, sticky="w", padx=6)
-    ttk.Checkbutton(f, text="Utworz tez PDF (wymaga zainstalowanego Microsoft Word)",
-                    variable=v_pdf).grid(row=5, column=1, sticky="w", **pad)
+    f.pack(fill="x", padx=m, pady=(m, 0))
+    f.columnconfigure(1, weight=1)
 
-    log_box = scrolledtext.ScrolledText(root, height=16)
-    log_box.pack(fill="both", expand=True, **pad)
+    def pole(r, txt, var):
+        ttk.Label(f, text=txt).grid(row=r, column=0, sticky="w", padx=(0, 2 * gap), pady=gap)
+        w = ttk.Entry(f, textvariable=var)
+        w.grid(row=r, column=1, sticky="ew", pady=gap)
+        return w
+
+    def przycisk(r, c, txt, akcja):
+        ttk.Button(f, text=txt, command=akcja).grid(row=r, column=c, sticky="ew", padx=(2 * gap, 0), pady=gap)
+
+    pole(0, "Szablon DOCX:", v_tpl)
+    przycisk(0, 2, "Wybierz...", lambda: v_tpl.set(
+        filedialog.askopenfilename(filetypes=[("Word", "*.docx")]) or v_tpl.get()))
+    pole(1, "Dane XLSX:", v_xls)
+    przycisk(1, 2, "Wybierz...", lambda: v_xls.set(
+        filedialog.askopenfilename(filetypes=[("Excel", "*.xlsx")]) or v_xls.get()))
+    pole(2, "Folder wyników:", v_out)
+    przycisk(2, 2, "Wybierz...", lambda: v_out.set(filedialog.askdirectory() or v_out.get()))
+    pole(3, "Nazwa pliku:", v_pat)
+    ttk.Label(f, text="Pola z arkusza w {klamrach}; {nr} = numer wiersza",
+              foreground="#595959").grid(row=4, column=1, sticky="w")
+    ttk.Checkbutton(f, text="Utwórz też PDF (wymaga zainstalowanego Microsoft Word)",
+                    variable=v_pdf).grid(row=5, column=1, sticky="w", pady=gap)
+
+    # --- pasek akcji: glowny przycisk zawsze pierwszy z lewej
+    h = ttk.Frame(root)
+    h.pack(fill="x", padx=m, pady=(m, 2 * gap))
+    btn = ttk.Button(h, text="Generuj pisma", default="active", width=18)
+    btn.pack(side="left", ipady=gap)
+
+    def otworz_folder():
+        folder = v_out.get().strip('" ')
+        if not folder:
+            return log("Wskaz folder wyjsciowy.")
+        try:
+            os.makedirs(folder, exist_ok=True)
+            os.startfile(folder)
+        except OSError as e:
+            log("BLAD: nie mozna otworzyc folderu (%s)." % (e.strerror or e))
+
+    ttk.Button(h, text="Otwórz folder wyników", command=otworz_folder).pack(side="left", padx=(2 * gap, 0), ipady=gap)
+
+    log_box = scrolledtext.ScrolledText(root, height=8, font=("Consolas", 9))
+    log_box.pack(fill="both", expand=True, padx=m, pady=(0, m))
 
     def log(msg):
         def put():
             log_box.insert("end", str(msg) + "\n")
             log_box.see("end")
         root.after(0, put)
-
-    btn = ttk.Button(root, text="Generuj pisma")
-    btn.pack(pady=6)
 
     def start():
         tpl, xls, out = (v.get().strip('" ') for v in (v_tpl, v_xls, v_out))
@@ -308,6 +344,15 @@ def gui():
         threading.Thread(target=work, daemon=True).start()
 
     btn.config(command=start)
+
+    def enter(ev):
+        if ev.widget.winfo_class() == "TButton":
+            ev.widget.invoke()
+        elif ev.widget.winfo_class() != "Text":
+            btn.invoke()
+
+    root.bind("<Return>", enter)
+    btn.focus_set()
     if "--selftest" in sys.argv:
         root.after(200, root.destroy)
     import aktualizacja
